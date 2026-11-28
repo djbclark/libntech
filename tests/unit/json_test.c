@@ -2052,11 +2052,16 @@ static void test_parse_lenient_unquoted_keys_ascii(void)
     JsonElement *json = NULL;
     assert_int_equal(JSON_PARSE_OK, JsonParse(&data, &json));
     assert_true(json != NULL);
-    assert_int_equal(1, JsonObjectGetAsInteger(json, "plain"));
-    assert_int_equal(2, JsonObjectGetAsInteger(json, "AZ_09"));
-    assert_int_equal(3, JsonObjectGetAsInteger(json, "foo-bar_9"));
-    assert_int_equal(4, JsonObjectGetAsInteger(json, "_lead"));
-    assert_int_equal(5, JsonObjectGetAsInteger(json, "0digit"));
+    assert_true(JsonObjectGet(json, "plain") != NULL);
+    assert_int_equal(1, JsonPrimitiveGetAsInteger(JsonObjectGet(json, "plain")));
+    assert_true(JsonObjectGet(json, "AZ_09") != NULL);
+    assert_int_equal(2, JsonPrimitiveGetAsInteger(JsonObjectGet(json, "AZ_09")));
+    assert_true(JsonObjectGet(json, "foo-bar_9") != NULL);
+    assert_int_equal(3, JsonPrimitiveGetAsInteger(JsonObjectGet(json, "foo-bar_9")));
+    assert_true(JsonObjectGet(json, "_lead") != NULL);
+    assert_int_equal(4, JsonPrimitiveGetAsInteger(JsonObjectGet(json, "_lead")));
+    assert_true(JsonObjectGet(json, "0digit") != NULL);
+    assert_int_equal(5, JsonPrimitiveGetAsInteger(JsonObjectGet(json, "0digit")));
     JsonDestroy(json);
 
     /* Quoted non-ASCII UTF-8 keys remain valid (healthy control). */
@@ -2064,7 +2069,8 @@ static void test_parse_lenient_unquoted_keys_ascii(void)
     json = NULL;
     assert_int_equal(JSON_PARSE_OK, JsonParse(&data, &json));
     assert_true(json != NULL);
-    assert_int_equal(7, JsonObjectGetAsInteger(json, "\xc3\xa9"));
+    assert_true(JsonObjectGet(json, "\xc3\xa9") != NULL);
+    assert_int_equal(7, JsonPrimitiveGetAsInteger(JsonObjectGet(json, "\xc3\xa9")));
     JsonDestroy(json);
 
     /* Leading dash, non-ASCII UTF-8/high-bit bytes (exercising negative signed
