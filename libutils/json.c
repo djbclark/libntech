@@ -3203,13 +3203,16 @@ static JsonParseError JsonParseAsArray(
 
 static bool wc(char c)
 {
-    // word character, \w in regex
-    return (isalnum(c) || c == '_');
+    // ASCII word character: [A-Za-z0-9_] (locale-independent, no signed-char UB)
+    return ((c >= 'A' && c <= 'Z') ||
+            (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') ||
+            c == '_');
 }
 
 static const char *unquoted_key_with_colon(const char *data)
 {
-    // Implements the regex: ^\w[-\w]*\s*:
+    // Implements the regex: ^[A-Za-z0-9_][A-Za-z0-9_-]*[ \t\n\r]*:
     if (!wc(data[0]))
     {
         return NULL;
@@ -3217,7 +3220,7 @@ static const char *unquoted_key_with_colon(const char *data)
     int i;
     for (i = 1; data[i] != '\0' && (data[i] == '-' || wc(data[i])); ++i)
     {
-        // Skip past word characters (\w) and dashes
+        // Skip past ASCII word characters and dashes
     }
     for (; data[i] != '\0' && IsWhitespace(data[i]); ++i)
     {

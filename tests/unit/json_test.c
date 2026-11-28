@@ -2045,6 +2045,56 @@ static void test_parse_strict_non_json_forms(void)
     JsonDestroy(json);
 }
 
+static void test_parse_lenient_unquoted_keys_ascii(void)
+{
+    /* Valid ASCII unquoted keys: ^[A-Za-z0-9_][A-Za-z0-9_-]* */
+    const char *data = "{plain: 1, AZ_09: 2, foo-bar_9: 3, _lead: 4, 0digit: 5}";
+    JsonElement *json = NULL;
+    assert_int_equal(JSON_PARSE_OK, JsonParse(&data, &json));
+    assert_true(json != NULL);
+    assert_int_equal(1, JsonObjectGetAsInteger(json, "plain"));
+    assert_int_equal(2, JsonObjectGetAsInteger(json, "AZ_09"));
+    assert_int_equal(3, JsonObjectGetAsInteger(json, "foo-bar_9"));
+    assert_int_equal(4, JsonObjectGetAsInteger(json, "_lead"));
+    assert_int_equal(5, JsonObjectGetAsInteger(json, "0digit"));
+    JsonDestroy(json);
+
+    /* Quoted non-ASCII UTF-8 keys remain valid (healthy control). */
+    data = "{\"\xc3\xa9\": 7}";
+    json = NULL;
+    assert_int_equal(JSON_PARSE_OK, JsonParse(&data, &json));
+    assert_true(json != NULL);
+    assert_int_equal(7, JsonObjectGetAsInteger(json, "\xc3\xa9"));
+    JsonDestroy(json);
+
+    /* Leading dash, non-ASCII UTF-8/high-bit bytes (exercising negative signed
+     * char without ctype UB), and non-word punctuation are refused on lenient
+     * unquoted keys. */
+    const char *bad_unquoted[] = {
+        "{-foo: 1}",
+        "{\xc3\xa9: 1}",
+        "{a\xc3\xa9: 1}",
+        "{\xe9: 1}",
+        "{a\xe9: 1}",
+        "{a.b: 1}",
+        "{a$b: 1}",
+        "{$a: 1}",
+        "{a/b: 1}",
+    };
+    for (size_t i = 0; i < sizeof(bad_unquoted) / sizeof(bad_unquoted[0]); i++)
+    {
+        data = bad_unquoted[i];
+        json = NULL;
+        assert_int_equal(JSON_PARSE_ERROR_OBJECT_BAD_SYMBOL,
+                         JsonParse(&data, &json));
+        assert_true(json == NULL);
+    }
+
+    /* Strict parser refuses all unquoted keys including valid ASCII ones. */
+    assert_strict_refused("{plain: 1}", JSON_PARSE_ERROR_OBJECT_BAD_SYMBOL);
+    assert_strict_refused("{foo-bar_9: 3}", JSON_PARSE_ERROR_OBJECT_BAD_SYMBOL);
+}
+
 static void test_parse_strict_commas_and_array_separators(void)
 {
     /* Trailing and leading commas in objects and arrays are refused. */
@@ -4214,6 +4264,7 @@ int main()
         unit_test(test_string_decode_unicode),
         unit_test(test_parse_unicode_strings),
         unit_test(test_parse_lenient_escapes_and_null_repair),
+        unit_test(test_parse_lenient_unquoted_keys_ascii),
         unit_test(test_string_escape_utf8),
         unit_test(test_string_escape_json5),
         unit_test(test_json_null_not_null),
