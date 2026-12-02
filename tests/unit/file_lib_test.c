@@ -1876,6 +1876,164 @@ static void test_file_locking_with_path(void)
     return_to_test_dir();
 }
 
+static void test_safe_open_nonroot_exec_only_parent_dir(void)
+{
+    if (getuid() != 0)
+    {
+        complain_missing_sudo(__FUNCTION__);
+        return;
+    }
+
+    setup_tempfiles();
+
+    const char *exec_dir = TEMP_DIR "/exec_only";
+    const char *app_dir = TEMP_DIR "/exec_only/app";
+    const char *ok_file = TEMP_DIR "/exec_only/app/ok.txt";
+    const char *created_file = TEMP_DIR "/exec_only/app/created.txt";
+    const char *evil_link = TEMP_DIR "/exec_only/app/evil_link";
+
+    unlink(evil_link);
+    unlink(created_file);
+    unlink(ok_file);
+    rmdir(app_dir);
+    rmdir(exec_dir);
+
+    assert_int_equal(mkdir(exec_dir, 0711), 0);
+    assert_int_equal(chown(exec_dir, 0, 0), 0);
+    assert_int_equal(chmod(exec_dir, 0711), 0);
+
+    assert_int_equal(mkdir(app_dir, 0700), 0);
+    assert_int_equal(chown(app_dir, 100, 100), 0);
+
+    int wfd = open(ok_file, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    assert_true(wfd >= 0);
+    assert_int_equal(write(wfd, TEST_STRING, strlen(TEST_STRING)), strlen(TEST_STRING));
+    close(wfd);
+    assert_int_equal(chown(ok_file, 100, 100), 0);
+
+    assert_int_equal(symlink("/etc/passwd", evil_link), 0);
+    assert_int_equal(lchown(evil_link, 200, 200), 0);
+
+    assert_int_equal(seteuid(100), 0);
+
+    int rd_fd = open(exec_dir, O_RDONLY);
+    int rd_errno = errno;
+
+    int ok_fd = -1;
+    int ok_errno = 0;
+    int cr_fd = -1;
+    int cr_errno = 0;
+    int ch_ret = -1;
+    int ch_errno = 0;
+    int evil_fd = -1;
+    int evil_errno = 0;
+#ifdef O_PATH
+    ok_fd = safe_open(ok_file, O_RDONLY);
+    ok_errno = errno;
+    cr_fd = safe_open_create_perms(created_file, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    cr_errno = errno;
+    ch_ret = safe_chmod(app_dir, 0750);
+    ch_errno = errno;
+    evil_fd = safe_open(evil_link, O_RDONLY);
+    evil_errno = errno;
+#endif
+
+    assert_int_equal(seteuid(0), 0);
+
+    assert_int_equal(rd_fd, -1);
+    assert_int_equal(rd_errno, EACCES);
+#ifdef O_PATH
+    assert_true(ok_fd >= 0);
+    if (ok_fd >= 0)
+    {
+        check_contents(ok_fd, TEST_STRING);
+        close(ok_fd);
+    }
+    (void) ok_errno;
+    assert_true(cr_fd >= 0);
+    if (cr_fd >= 0)
+    {
+        close(cr_fd);
+    }
+    (void) cr_errno;
+    assert_int_equal(ch_ret, 0);
+    (void) ch_errno;
+    assert_int_equal(evil_fd, -1);
+    assert_int_equal(evil_errno, ENOLINK);
+#else
+    (void) ok_fd;
+    (void) ok_errno;
+    (void) cr_fd;
+    (void) cr_errno;
+    (void) ch_ret;
+    (void) ch_errno;
+    (void) evil_fd;
+    (void) evil_errno;
+#endif
+
+    unlink(evil_link);
+    unlink(created_file);
+    unlink(ok_file);
+    rmdir(app_dir);
+    rmdir(exec_dir);
+
+    return_to_test_dir();
+}
+
+static void test_safe_open_euid_not_truncated_to_bool(void)
+{
+    if (getuid() != 0)
+    {
+        complain_missing_sudo(__FUNCTION__);
+        return;
+    }
+
+    setup_tempfiles();
+
+    const char *root_target = TEMP_DIR "/root_target.txt";
+    const char *uid100_link = TEMP_DIR "/uid100_link";
+    const char *uid1_link = TEMP_DIR "/uid1_link";
+
+    unlink(uid1_link);
+    unlink(uid100_link);
+    unlink(root_target);
+
+    int wfd = open(root_target, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(wfd >= 0);
+    assert_int_equal(write(wfd, TEST_STRING, strlen(TEST_STRING)), strlen(TEST_STRING));
+    close(wfd);
+    assert_int_equal(chown(root_target, 0, 0), 0);
+
+    assert_int_equal(symlink(root_target, uid100_link), 0);
+    assert_int_equal(lchown(uid100_link, 100, 100), 0);
+
+    assert_int_equal(symlink(root_target, uid1_link), 0);
+    assert_int_equal(lchown(uid1_link, 1, 1), 0);
+
+    assert_int_equal(seteuid(100), 0);
+
+    int own_fd = safe_open(uid100_link, O_RDONLY);
+    int other_fd = safe_open(uid1_link, O_RDONLY);
+    int other_errno = errno;
+
+    assert_int_equal(seteuid(0), 0);
+
+    assert_true(own_fd >= 0);
+    if (own_fd >= 0)
+    {
+        check_contents(own_fd, TEST_STRING);
+        close(own_fd);
+    }
+    assert_int_equal(other_fd, -1);
+    assert_int_equal(other_errno, ENOLINK);
+
+    unlink(uid1_link);
+    unlink(uid100_link);
+    unlink(root_target);
+
+    return_to_test_dir();
+}
+
 static void try_gaining_root_privileges(ARG_UNUSED int argc, char **argv)
 {
     if (system("sudo -n /bin/true") == 0)
@@ -1980,6 +2138,8 @@ int main(int argc, char **argv)
 
             unit_test(test_file_locking),
             unit_test(test_file_locking_with_path),
+            unit_test(test_safe_open_nonroot_exec_only_parent_dir),
+            unit_test(test_safe_open_euid_not_truncated_to_bool),
 
             unit_test(close_test_dir),
             unit_test(clear_tempfiles),
