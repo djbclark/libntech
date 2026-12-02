@@ -673,6 +673,18 @@ int safe_open(const char *pathname, int flags)
     return safe_open_create_perms(pathname, flags, CF_PERMS_DEFAULT);
 }
 
+#ifndef __MINGW32__
+# if defined(O_PATH) && defined(O_DIRECTORY)
+#  define SAFE_OPEN_DIR_FLAGS (O_PATH | O_DIRECTORY)
+# elif defined(O_PATH)
+#  define SAFE_OPEN_DIR_FLAGS O_PATH
+# elif defined(O_DIRECTORY)
+#  define SAFE_OPEN_DIR_FLAGS (O_RDONLY | O_DIRECTORY)
+# else
+#  define SAFE_OPEN_DIR_FLAGS O_RDONLY
+# endif
+#endif
+
 /**
  * Opens a file safely. It will follow symlinks, but only if the symlink is
  * trusted, that is, if the owner of the symlink and the owner of the target are
@@ -717,15 +729,7 @@ int safe_open_create_perms(
 #ifdef __MINGW32__
     // Windows gets off easy. No symlinks there.
     return open(pathname, flags, create_perms);
-#elif defined(__ANDROID__)
-    // if effective user is not root then don't try to open
-    // all paths from '/' up, might not have permissions.
-    uid_t p_euid = geteuid();
-    if (p_euid != 0)
-    {
-        return open(pathname, flags, create_perms);
-    }
-#else // !__MINGW32__ and !__ANDROID__
+#else // !__MINGW32__
     const size_t path_bufsize = strlen(pathname) + 1;
     char path[path_bufsize];
     const size_t res_len = StringCopy(pathname, path, path_bufsize);
@@ -736,7 +740,7 @@ int safe_open_create_perms(
     bool trunc = false;
     const int orig_flags = flags;
     char *next_component = path;
-    bool p_uid;
+    uid_t p_uid;
 
     if (*next_component == '/')
     {
@@ -752,7 +756,18 @@ int safe_open_create_perms(
     {
         first_dir = ".";
     }
-    currentfd = openat(AT_FDCWD, first_dir, O_RDONLY);
+    int first_dir_flags = O_RDONLY;
+    if (next_component != NULL)
+    {
+        first_dir_flags = SAFE_OPEN_DIR_FLAGS;
+    }
+# ifdef O_PATH
+    else if (orig_flags & O_PATH)
+    {
+        first_dir_flags = SAFE_OPEN_DIR_FLAGS;
+    }
+# endif
+    currentfd = openat(AT_FDCWD, first_dir, first_dir_flags);
     if (currentfd < 0)
     {
         return -1;
@@ -893,7 +908,7 @@ int safe_open_create_perms(
             }
             else
             {
-                int new_currentfd = openat(currentfd, component, O_RDONLY);
+                int new_currentfd = openat(currentfd, component, SAFE_OPEN_DIR_FLAGS);
                 close(currentfd);
                 if (new_currentfd < 0)
                 {
@@ -1139,7 +1154,7 @@ static int safe_open_true_parent_dir(const char *path,
     struct stat statbuf;
     uid_t p_uid = geteuid();
 
-    if ((dirfd = safe_open(parent_dir, O_RDONLY)) == -1)
+    if ((dirfd = safe_open(parent_dir, SAFE_OPEN_DIR_FLAGS)) == -1)
     {
         goto cleanup;
     }
